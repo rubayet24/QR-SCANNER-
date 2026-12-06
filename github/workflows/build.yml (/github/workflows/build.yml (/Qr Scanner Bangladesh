@@ -1,0 +1,242 @@
+name: Build QR Scanner Bangladesh APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Create Flutter project
+        run: flutter create --platforms=android --project-name qr_scanner app
+
+      - name: Write pubspec.yaml
+        run: |
+          cat > app/pubspec.yaml << 'EOF'
+          name: qr_scanner
+          description: Simple QR and barcode scanner app.
+          publish_to: 'none'
+          version: 1.0.0+1
+
+          environment:
+            sdk: '>=3.3.0 <4.0.0'
+
+          dependencies:
+            flutter:
+              sdk: flutter
+            mobile_scanner: ^5.2.3
+            url_launcher: ^6.3.0
+
+          flutter:
+            uses-material-design: true
+          EOF
+
+      - name: Write main.dart
+        run: |
+          cat > app/lib/main.dart << 'EOF'
+          import 'package:flutter/material.dart';
+          import 'package:flutter/services.dart';
+          import 'package:mobile_scanner/mobile_scanner.dart';
+          import 'package:url_launcher/url_launcher.dart';
+
+          void main() => runApp(const QrApp());
+
+          class QrApp extends StatelessWidget {
+            const QrApp({super.key});
+            @override
+            Widget build(BuildContext context) => MaterialApp(
+                  title: 'QR Scanner Bangladesh',
+                  debugShowCheckedModeBanner: false,
+                  theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
+                  home: const ScanPage(),
+                );
+          }
+
+          class ScanPage extends StatefulWidget {
+            const ScanPage({super.key});
+            @override
+            State<ScanPage> createState() => _ScanPageState();
+          }
+
+          class _ScanPageState extends State<ScanPage> {
+            final MobileScannerController _controller = MobileScannerController();
+            final List<String> _history = [];
+            bool _busy = false;
+
+            @override
+            void dispose() {
+              _controller.dispose();
+              super.dispose();
+            }
+
+            Future<void> _onDetect(BarcodeCapture capture) async {
+              if (_busy) return;
+              if (capture.barcodes.isEmpty) return;
+              final value = capture.barcodes.first.rawValue;
+              if (value == null || value.isEmpty) return;
+              _busy = true;
+              try {
+                HapticFeedback.mediumImpact();
+                if (mounted) setState(() => _history.insert(0, value));
+                await _controller.stop();
+                if (!mounted) return;
+                await _showResult(value);
+              } finally {
+                if (mounted) {
+                  await _controller.start();
+                }
+                _busy = false;
+              }
+            }
+
+            Future<void> _showResult(String value) {
+              final uri = Uri.tryParse(value);
+              final isLink =
+                  uri != null && (uri.scheme == 'http' || uri.scheme == 'https');
+              return showModalBottomSheet<void>(
+                context: context,
+                showDragHandle: true,
+                builder: (ctx) => Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Scan Result',
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 12),
+                      SelectableText(value, style: const TextStyle(fontSize: 16)),
+                      const SizedBox(height: 16),
+                      Row(children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.copy),
+                            label: const Text('Copy'),
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: value));
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                  const SnackBar(content: Text('Copied')));
+                            },
+                          ),
+                        ),
+                        if (isLink) ...[
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: FilledButton.icon(
+                              icon: const Icon(Icons.open_in_new),
+                              label: const Text('Open'),
+                              onPressed: () => launchUrl(uri!,
+                                  mode: LaunchMode.externalApplication),
+                            ),
+                          ),
+                        ],
+                      ]),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            void _showHistory() {
+              showModalBottomSheet<void>(
+                context: context,
+                showDragHandle: true,
+                builder: (ctx) => _history.isEmpty
+                    ? const SizedBox(
+                        height: 160, child: Center(child: Text('No scans yet')))
+                    : ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: _history.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (_, i) => ListTile(
+                          title: Text(_history[i],
+                              maxLines: 2, overflow: TextOverflow.ellipsis),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.copy),
+                            onPressed: () => Clipboard.setData(
+                                ClipboardData(text: _history[i])),
+                          ),
+                        ),
+                      ),
+              );
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              return Scaffold(
+                appBar: AppBar(
+                  title: const Text('QR Scanner Bangladesh'),
+                  actions: [
+                    IconButton(icon: const Icon(Icons.history), onPressed: _showHistory),
+                  ],
+                ),
+                body: Stack(children: [
+                  MobileScanner(controller: _controller, onDetect: _onDetect),
+                  Center(
+                    child: Container(
+                      width: 250,
+                      height: 250,
+                      decoration: BoxDecoration(
+                        border: Border.all(color: Colors.white, width: 3),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: 40,
+                    left: 0,
+                    right: 0,
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      IconButton.filledTonal(
+                        iconSize: 30,
+                        icon: const Icon(Icons.flash_on),
+                        onPressed: () => _controller.toggleTorch(),
+                      ),
+                      const SizedBox(width: 24),
+                      IconButton.filledTonal(
+                        iconSize: 30,
+                        icon: const Icon(Icons.cameraswitch),
+                        onPressed: () => _controller.switchCamera(),
+                      ),
+                    ]),
+                  ),
+                ]),
+              );
+            }
+          }
+          EOF
+
+      - name: Camera permission and app name
+        run: |
+          M=app/android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<uses-permission android:name="android.permission.CAMERA"/>\n    <application#' $M
+          sed -i 's#android:label="[^"]*"#android:label="QR Scanner Bangladesh"#' $M
+
+      - name: Build APK
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: Publish APK to Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.${{ github.run_number }}
+          name: QR Scanner Bangladesh v1.${{ github.run_number }}
+          files: app/build/app/outputs/flutter-apk/app-release.apk
